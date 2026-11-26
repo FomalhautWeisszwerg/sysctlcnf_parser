@@ -5,7 +5,16 @@
 #![deny(clippy::expect_used)]
 #![deny(clippy::unwrap_used)]
 
-use std::io::{BufRead, Read};
+use std::collections::{
+    BTreeMap,
+    BTreeSet, //
+};
+use std::io::{
+    BufRead,
+    Read, //
+};
+
+use globset::Glob;
 
 /// Maximum length of a line in bytes, excluding the trailing line feed.
 const MAX_LINE_LENGTH: usize = 4096;
@@ -188,6 +197,84 @@ pub fn check_format(mut file_reader: impl BufRead) -> Result<(), String> {
     }
 }
 
+/// Load a sysctl.conf compatible format file and return `BtreeMap` object.
+///
+/// ## Args
+///
+/// - `file_reader`
+///   - A buffered reader of the file.
+///
+/// ## Returns
+///
+/// - `BTreeMap<key, value>`
+///   - A btree map object that saves lvalue as `key` and rvalue as `value`.
+///
+/// ## Examples
+///
+/// ```no_run
+/// use std::fs::File;
+/// use std::io::{
+///     BufReader,
+///     Seek, //
+/// };
+/// use sysctlconf_parser::{
+///     check_format,
+///     load_sysctlconf,
+/// };
+///
+/// let mut file_reader = BufReader::new(File::open("example.conf").expect("cannot open"));
+/// let config = match check_format(&mut file_reader) {
+///     Ok(()) => {
+///         file_reader.rewind().unwrap();
+///         load_sysctlconf(file_reader)
+///     }
+///     _ => panic!("Error!")
+/// };
+/// ```
+pub fn load_sysctlconf(file_reader: impl BufRead) -> BTreeMap<String, String> {
+    let mut ret = BTreeMap::new();
+    let mut excludes = BTreeSet::new();
+
+    for line in file_reader.lines() {
+        let content = match line {
+            Ok(v) => v.trim_start_matches(C_WHITESPACES).to_owned(),
+            _ => {
+                // Never comes here if `check_format` passed.
+                panic!("Check format before loading file.");
+            }
+        };
+        if content.is_empty() || content.starts_with(['#', ';']) {
+            continue;
+        }
+
+        match content.split_once('=') {
+            Some((mut key, value)) => {
+                key = key.trim_matches(C_WHITESPACES);
+                if !is_excluded(key, &excludes) {
+                    ret.insert(key.to_owned(), value.trim_matches(C_WHITESPACES).to_owned());
+                }
+            }
+            None if content.starts_with('-') => {
+                // line that does not contain '=' and starts with '-' is used for excluding.
+                // See procps/src/sysctl.c line 661 - 662
+                let rule = match content.strip_prefix('-') {
+                    Some(v) => v.trim_matches(C_WHITESPACES).to_owned(),
+                    _ => {
+                        // Never come here because '-' was checked before stripping.
+                        panic!("Unexpected changes were inserted.");
+                    }
+                };
+                excludes.insert(rule);
+            }
+            _ => {
+                // Never comes here if `check_format` passed.
+                panic!("Check format before loading file.");
+            }
+        }
+    }
+    ret
+}
+
 /// Check a single line, which does not include the trailing line feed.
 ///
 /// ## Args
@@ -302,6 +389,66 @@ fn has_unclosed_bracket(key: &str) -> bool {
             None => return true,
         }
     }
+    false
+}
+
+/// Check whether the key is included in the exclusion list and return the result.
+///
+/// ## Args
+///
+/// - `key`
+///   - A reference to a lvalue from a line of sysctl.conf compatible file.
+/// - `excludes`
+///   - A reference to a BTreeSet that contains strings and globbing patterns to be excluded.
+///
+/// ## Returns
+///
+/// - `true`
+///   - If the `key` matches a string or globbing pattern in `excludes`.
+/// - `false`
+///   - If the `key` does not match any string or globbing pattern in `excludes`.
+///
+/// ## Examples
+///
+/// ```ignore
+/// use std::collections::BTreeSet;
+///
+/// let mut excludes = BTreeSet::new();
+/// excludes.insert("example.foo.bar".to_string());
+/// excludes.insert("net.ipv4.conf.docker*.rp_filter".to_string());
+///
+/// assert!(!is_excluded("kernel.sysrq", &excludes));
+/// assert!(is_excluded("example.foo.bar", &excludes));
+/// ```
+fn is_excluded(key: &str, excludes: &BTreeSet<String>) -> bool {
+    for entry in excludes {
+        // sysctl recognizes the string as a globbing pattern only when it contains
+        // one or more of the characters '*', '?', '['.
+        // See: procps/src/sysctl.c at line 101
+        if entry.contains(['*', '?', '[']) {
+            // `fnmatch(3)` treats '{' and '}' as regular characters but globset crate treats them as
+            // alternate "or" globs. So escaping is needed to absorb this difference.
+            let escaped_entry = entry.replace("{", "[{]").replace("}", "[}]");
+
+            let matcher = match Glob::new(escaped_entry.as_str()) {
+                Ok(glob) => glob.compile_matcher(),
+                _ => {
+                    // Never come here if `check_format` passed.
+                    panic!("Check format before loading file.");
+                }
+            };
+            if matcher.is_match(key) {
+                return true;
+            }
+        } else {
+            // exact match
+            if key == entry {
+                return true;
+            }
+        }
+    }
+
+    // the specified `key` does not match any strings or globbing pattern in `excludes`.
     false
 }
 
@@ -805,5 +952,378 @@ kernel.core_pattern=|/usr/lib/systemd/systemd-coredump %P %u %g %s %t
         for (error, expected) in cases {
             assert_eq!(error.to_string(), expected);
         }
+    }
+
+    /// Build a `BTreeMap<String, String>` from pairs of string slices.
+    ///
+    /// ## Args
+    ///
+    /// - `pairs`
+    ///   - Pairs of a key and a value.
+    ///
+    /// ## Returns
+    ///
+    /// - `BTreeMap<String, String>`
+    ///   - A map that contains all of `pairs`.
+    ///
+    /// ## Examples
+    ///
+    /// ```ignore
+    /// let expected = map(&[("kernel.sysrq", "1")]);
+    /// ```
+    fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect()
+    }
+
+    /// Build a `BTreeSet<String>` from string slices.
+    ///
+    /// ## Args
+    ///
+    /// - `entries`
+    ///   - Strings or globbing patterns to be excluded.
+    ///
+    /// ## Returns
+    ///
+    /// - `BTreeSet<String>`
+    ///   - A set that contains all of `entries`.
+    ///
+    /// ## Examples
+    ///
+    /// ```ignore
+    /// let excludes = set(&["net.ipv4.conf.docker*.rp_filter"]);
+    /// ```
+    fn set(entries: &[&str]) -> BTreeSet<String> {
+        entries.iter().map(|entry| entry.to_string()).collect()
+    }
+
+    /// # Test case
+    ///
+    /// An empty file.
+    ///
+    /// ## Expected result
+    ///
+    /// An empty map is returned.
+    #[test]
+    fn load_sysctlconf_returns_empty_map_for_empty_file() {
+        assert_eq!(load_sysctlconf("".as_bytes()), map(&[]));
+    }
+
+    /// # Test case
+    ///
+    /// A file that contains only comment lines and blank lines.
+    ///
+    /// ## Expected result
+    ///
+    /// An empty map is returned.
+    #[test]
+    fn load_sysctlconf_skips_comment_and_blank_lines() {
+        let input = "# comment\n; comment\n\n  \t\n   # indented = comment\n";
+        assert_eq!(load_sysctlconf(input.as_bytes()), map(&[]));
+    }
+
+    /// # Test case
+    ///
+    /// Setting lines with various whitespaces around the key and the value,
+    /// a value containing spaces or `=`, and an empty value.
+    ///
+    /// ## Expected result
+    ///
+    /// Keys and values are stored with the surrounding whitespaces stripped,
+    /// and the whole part after the first `=` is the value.
+    #[test]
+    fn load_sysctlconf_loads_key_value_pairs() {
+        let input = "\
+kernel.sysrq = 1
+  vm.swappiness=10
+\tnet.core.somaxconn =\t4096
+net.ipv4.ip_local_port_range = 32768 60999
+kernel.foo = a=b
+kernel.bar =
+";
+        assert_eq!(
+            load_sysctlconf(input.as_bytes()),
+            map(&[
+                ("kernel.sysrq", "1"),
+                ("vm.swappiness", "10"),
+                ("net.core.somaxconn", "4096"),
+                ("net.ipv4.ip_local_port_range", "32768 60999"),
+                ("kernel.foo", "a=b"),
+                ("kernel.bar", ""),
+            ])
+        );
+    }
+
+    /// # Test case
+    ///
+    /// A file whose lines end with CRLF, and the last line has no line feed.
+    ///
+    /// ## Expected result
+    ///
+    /// `\r` is not included in the values, and the last line is loaded.
+    #[test]
+    fn load_sysctlconf_strips_crlf_and_loads_last_line() {
+        let input = "kernel.sysrq = 1\r\nvm.swappiness = 10";
+        assert_eq!(
+            load_sysctlconf(input.as_bytes()),
+            map(&[("kernel.sysrq", "1"), ("vm.swappiness", "10")])
+        );
+    }
+
+    /// # Test case
+    ///
+    /// The same key is set twice.
+    ///
+    /// ## Expected result
+    ///
+    /// The last value wins, as sysctl writes settings in order.
+    #[test]
+    fn load_sysctlconf_last_value_wins_for_duplicate_keys() {
+        let input = "kernel.sysrq = 1\nkernel.sysrq = 0\n";
+        assert_eq!(
+            load_sysctlconf(input.as_bytes()),
+            map(&[("kernel.sysrq", "0")])
+        );
+    }
+
+    /// # Test case
+    ///
+    /// A setting line whose key is a globbing pattern.
+    ///
+    /// ## Expected result
+    ///
+    /// The globbing pattern is stored as the key without expansion.
+    #[test]
+    fn load_sysctlconf_keeps_glob_key() {
+        let input = "net.ipv4.conf.*.rp_filter = 2\n";
+        assert_eq!(
+            load_sysctlconf(input.as_bytes()),
+            map(&[("net.ipv4.conf.*.rp_filter", "2")])
+        );
+    }
+
+    /// # Test case
+    ///
+    /// An exclusion line `-key` followed by setting lines of the key, written with and
+    /// without whitespaces around `=`.
+    ///
+    /// ## Expected result
+    ///
+    /// The excluded key is not loaded, and the other key is loaded.
+    #[test]
+    fn load_sysctlconf_excludes_exact_key() {
+        for input in [
+            "-kernel.foo\nkernel.foo=1\nkernel.bar=2\n",
+            "-kernel.foo\nkernel.foo = 1\nkernel.bar = 2\n",
+        ] {
+            assert_eq!(
+                load_sysctlconf(input.as_bytes()),
+                map(&[("kernel.bar", "2")]),
+                "{input:?}"
+            );
+        }
+    }
+
+    /// # Test case
+    ///
+    /// An exclusion line with a globbing pattern followed by setting lines.
+    ///
+    /// ## Expected result
+    ///
+    /// Only the keys that do not match the pattern are loaded.
+    #[test]
+    fn load_sysctlconf_excludes_keys_matching_glob() {
+        let input = "\
+-net.ipv4.conf.docker*.rp_filter
+net.ipv4.conf.docker0.rp_filter = 1
+net.ipv4.conf.eth0.rp_filter = 1
+";
+        assert_eq!(
+            load_sysctlconf(input.as_bytes()),
+            map(&[("net.ipv4.conf.eth0.rp_filter", "1")])
+        );
+    }
+
+    /// # Test case
+    ///
+    /// An exclusion line that has trailing whitespaces, which `check_format` accepts.
+    ///
+    /// ## Expected result
+    ///
+    /// The trailing whitespaces are not part of the excluded key, so the key is excluded.
+    #[test]
+    fn load_sysctlconf_strips_trailing_whitespace_of_exclusion_line() {
+        let input = "-kernel.foo  \nkernel.foo=1\n";
+        assert_eq!(load_sysctlconf(input.as_bytes()), map(&[]));
+    }
+
+    /// # Test case
+    ///
+    /// The reader returns an I/O error.
+    ///
+    /// ## Expected result
+    ///
+    /// It panics, because the file must be checked by `check_format` beforehand.
+    #[test]
+    #[should_panic(expected = "Check format before loading file.")]
+    fn load_sysctlconf_panics_on_io_error() {
+        load_sysctlconf(BufReader::new(FailingReader));
+    }
+
+    /// # Test case
+    ///
+    /// A file that contains a line which has neither `=` nor a leading `-`.
+    ///
+    /// ## Expected result
+    ///
+    /// It panics, because the file must be checked by `check_format` beforehand.
+    #[test]
+    #[should_panic(expected = "Check format before loading file.")]
+    fn load_sysctlconf_panics_on_ill_formed_line() {
+        load_sysctlconf("kernel.sysrq = 1\nkernel.foo\n".as_bytes());
+    }
+
+    /// # Test case
+    ///
+    /// An empty exclusion list.
+    ///
+    /// ## Expected result
+    ///
+    /// `false` is returned.
+    #[test]
+    fn is_excluded_returns_false_for_empty_excludes() {
+        assert!(!is_excluded("kernel.sysrq", &set(&[])));
+    }
+
+    /// # Test case
+    ///
+    /// Entries without globbing characters, compared with the same key, a longer key,
+    /// a shorter key and a key in which `.` is replaced.
+    ///
+    /// ## Expected result
+    ///
+    /// Only the same key matches, because the entries are compared exactly.
+    #[test]
+    fn is_excluded_matches_exact_entry() {
+        let excludes = set(&["kernel.foo", "kernel.bar"]);
+        assert!(is_excluded("kernel.foo", &excludes));
+        assert!(is_excluded("kernel.bar", &excludes));
+        for key in ["kernel.foobar", "kernel.fo", "kernel_foo", "kernel.baz"] {
+            assert!(!is_excluded(key, &excludes), "{key:?}");
+        }
+    }
+
+    /// # Test case
+    ///
+    /// An entry with `*`, compared with keys that match, that do not match,
+    /// and that match only partially.
+    ///
+    /// ## Expected result
+    ///
+    /// `*` matches any string including `.` and `/`, and the whole key must match the pattern.
+    #[test]
+    fn is_excluded_matches_star() {
+        let excludes = set(&["net.ipv4.conf.docker*.rp_filter"]);
+        for key in [
+            "net.ipv4.conf.docker0.rp_filter",
+            "net.ipv4.conf.docker.rp_filter",
+            "net.ipv4.conf.docker.a.b.rp_filter",
+        ] {
+            assert!(is_excluded(key, &excludes), "{key:?}");
+        }
+        for key in [
+            "net.ipv4.conf.eth0.rp_filter",
+            "net.ipv4.conf.docker0.rp_filter.x",
+            "x.net.ipv4.conf.docker0.rp_filter",
+        ] {
+            assert!(!is_excluded(key, &excludes), "{key:?}");
+        }
+        assert!(is_excluded("net/ipv4/conf/all", &set(&["net/*"])));
+    }
+
+    /// # Test case
+    ///
+    /// An entry with `?`.
+    ///
+    /// ## Expected result
+    ///
+    /// `?` matches exactly one character.
+    #[test]
+    fn is_excluded_matches_question_mark() {
+        let excludes = set(&["net.ipv4.conf.eth?.rp_filter"]);
+        assert!(is_excluded("net.ipv4.conf.eth0.rp_filter", &excludes));
+        for key in [
+            "net.ipv4.conf.eth.rp_filter",
+            "net.ipv4.conf.eth10.rp_filter",
+        ] {
+            assert!(!is_excluded(key, &excludes), "{key:?}");
+        }
+    }
+
+    /// # Test case
+    ///
+    /// Entries with bracket expressions, including negations by `!` and `^`.
+    ///
+    /// ## Expected result
+    ///
+    /// A bracket expression matches one character in (or not in, when negated) the set.
+    #[test]
+    fn is_excluded_matches_bracket_expression() {
+        let excludes = set(&["net.ipv4.conf.[el]*.rp_filter"]);
+        assert!(is_excluded("net.ipv4.conf.eth0.rp_filter", &excludes));
+        assert!(is_excluded("net.ipv4.conf.lo.rp_filter", &excludes));
+        assert!(!is_excluded("net.ipv4.conf.docker0.rp_filter", &excludes));
+
+        for excludes in [set(&["kernel.[!l]o"]), set(&["kernel.[^l]o"])] {
+            assert!(is_excluded("kernel.xo", &excludes), "{excludes:?}");
+            assert!(!is_excluded("kernel.lo", &excludes), "{excludes:?}");
+        }
+    }
+
+    /// # Test case
+    ///
+    /// Entries with a bracket expression whose first member is `]`, which `check_format` accepts.
+    ///
+    /// ## Expected result
+    ///
+    /// It does not panic, and `]` is treated as a member like `fnmatch(3)`.
+    #[test]
+    fn is_excluded_matches_bracket_with_close_bracket_member() {
+        assert!(is_excluded("kernel.]", &set(&["kernel.[]]"])));
+        assert!(is_excluded("kernel.a", &set(&["kernel.[!]]"])));
+        assert!(!is_excluded("kernel.]", &set(&["kernel.[!]]"])));
+    }
+
+    /// # Test case
+    ///
+    /// Entries with `{` and `}`, which `check_format` accepts and `fnmatch(3)` treats literally.
+    ///
+    /// ## Expected result
+    ///
+    /// It does not panic, and `{` and `}` are not treated as alternation.
+    #[test]
+    fn is_excluded_treats_braces_literally() {
+        let excludes = set(&["kernel.{a,b}*"]);
+        assert!(is_excluded("kernel.{a,b}1", &excludes));
+        assert!(!is_excluded("kernel.a1", &excludes));
+
+        assert!(is_excluded("kernel.{ab", &set(&["kernel.{a*"])));
+    }
+
+    /// # Test case
+    ///
+    /// Multiple entries mixing exact strings and globbing patterns.
+    ///
+    /// ## Expected result
+    ///
+    /// `true` is returned when any of the entries matches.
+    #[test]
+    fn is_excluded_matches_any_entry() {
+        let excludes = set(&["kernel.sysrq", "net.ipv4.conf.docker*.rp_filter"]);
+        assert!(is_excluded("kernel.sysrq", &excludes));
+        assert!(is_excluded("net.ipv4.conf.docker0.rp_filter", &excludes));
+        assert!(!is_excluded("vm.swappiness", &excludes));
     }
 }
