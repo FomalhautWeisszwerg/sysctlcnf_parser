@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["C_WHITESPACES","MAX_LINE_LENGTH","REPEATED_SEPARATORS"],"enum":["LineError"],"fn":["check_format","check_line","has_unclosed_bracket","is_excluded","load_sysctlconf"]};
