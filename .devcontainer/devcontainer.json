@@ -1,0 +1,74 @@
+{
+  "name": "sysctlconf_parser",
+  "image": "mcr.microsoft.com/devcontainers/rust:latest",
+  "shutdownAction": "stopContainer",
+  "workspaceFolder": "/workspace",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
+  "updateRemoteUserUID": true,
+  "postCreateCommand": "/bin/bash .devcontainer/post_create.sh",
+  "waitFor": "postCreateCommand",
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "bash",
+        "terminal.integrated.profiles.linux": {
+          "bash": {
+            "path": "/bin/bash"
+          }
+        },
+        "editor.folding": true,
+        "editor.fontLigatures": false,
+        "editor.matchBrackets": "always",
+        "editor.renderWhitespace": "boundary",
+        "editor.wordWrap": "on",
+        "explorer.fileNesting.enabled": true,
+        "files.eol": "\n",
+        "files.associations": {
+          // association definitions for shellcheck
+          "*.bash": "shellscript",
+          "*.csh": "shellscript",
+          "*.sh": "shellscript",
+          "*.zsh": "shellscript"
+        },
+        "workbench.tree.indent": 24,
+        "workbench.tree.renderIndentGuides": "always",
+        "[json]": {
+          "editor.defaultFormatter": "esbenp.prettier-vscode",
+          "editor.formatOnSave": true,
+          "editor.insertSpaces": true,
+          "editor.tabSize": 2
+        },
+        "[markdown]": {
+          "editor.unicodeHighlight.ambiguousCharacters": true,
+          "editor.unicodeHighlight.invisibleCharacters": true,
+          "diffEditor.ignoreTrimWhitespace": false,
+          "editor.wordWrap": "on",
+          // for linting, not formatting
+          "editor.defaultFormatter": "DavidAnson.vscode-markdownlint"
+        },
+        "[rust]": {
+          "editor.formatOnSave": true,
+          "editor.insertSpaces": true,
+          "editor.tabSize": 4
+        },
+        "[shellscript]": {
+          "shellcheck.enable": true,
+          "shellcheck.enableQuickFixes": true,
+          "shellcheck.run": "onType",
+          "editor.codeActionsOnSave": {
+            "source.fixAll.shellcheck": "explicit"
+          }
+        }
+      },
+      "extensions": [
+        "davidanson.vscode-markdownlint",
+        "eamodio.gitlens",
+        "esbenp.prettier-vscode",
+        "rust-lang.rust-analyzer",
+        // for linting Cargo.toml
+        "tamasfe.even-better-toml",
+        "timonwong.shellcheck"
+      ]
+    }
+  }
+}
