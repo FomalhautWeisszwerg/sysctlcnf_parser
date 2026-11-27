@@ -1,4 +1,31 @@
 //! A library that implements functions for parsing sysctl.conf compatible files.
+//!
+//! ## Note
+//!
+//! ### 時間がかかった理由について
+//!
+//! - 課題に **linuxのsysctl.confと同じ文法の任意のファイル** とあったためです
+//!   - sysctl.conf の仕様は独立したドキュメントとしてまとめられていません
+//!   - [sysctl](https://gitlab.com/procps-ng/procps.git) および [procfs](https://github.com/torvalds/linux/tree/master/fs/proc) から sysctl.conf のファイルフォーマットの仕様を読み解き、ファイルのパーサを実装しました
+//!
+//! ### 課題の進捗状況について
+//!
+//! - 課題 1/2
+//!   - known bugs を除いて実装しています
+//!   - [`check_format`] で指定されたファイルのフォーマットが sysctl.conf の仕様に沿っているかを確認します
+//!   - [`load_sysctlconf`] で指定されたファイルを読み込み`BTreeMap` オブジェクトを返します
+//!
+//! - 課題 2/2
+//!   - ほぼ実装できていません
+//!   - 実装している処理
+//!     - 設定ファイルの key の定義がユーザ定義スキーマ内に存在するかをチェックする処理
+//!     - key に対応する value の型がユーザ定義スキーマの定義と一致するかをチェックする処理
+//!       - ただし、除外ルール行は value が存在しないため key の確認のみ行う
+//!
+//! ## known bugs
+//!
+//! - glob パターンの範囲指定記法において `[9-1]` のように大 - 小の順で書かれた行が存在しても [`check_format`] はエラーを返さない
+//! - 除外ルールは実質的に必ず glob パターンとして記述子なければならないが、glob パターンを含まない場合でも除外ルールとして扱ってしまう
 #![forbid(missing_docs)]
 #![forbid(rustdoc::missing_crate_level_docs)]
 #![forbid(rustdoc::missing_doc_code_examples)]
