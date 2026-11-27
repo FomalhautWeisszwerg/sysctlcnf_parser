@@ -232,7 +232,7 @@ pub fn check_format(mut file_reader: impl BufRead) -> Result<(), String> {
 /// };
 /// ```
 pub fn load_sysctlconf(file_reader: impl BufRead) -> BTreeMap<String, String> {
-    let mut ret = BTreeMap::new();
+    let mut candidates = BTreeMap::new();
     let mut excludes = BTreeSet::new();
 
     for line in file_reader.lines() {
@@ -250,9 +250,7 @@ pub fn load_sysctlconf(file_reader: impl BufRead) -> BTreeMap<String, String> {
         match content.split_once('=') {
             Some((mut key, value)) => {
                 key = key.trim_matches(C_WHITESPACES);
-                if !is_excluded(key, &excludes) {
-                    ret.insert(key.to_owned(), value.trim_matches(C_WHITESPACES).to_owned());
-                }
+                candidates.insert(key.to_owned(), value.trim_matches(C_WHITESPACES).to_owned());
             }
             None if content.starts_with('-') => {
                 // line that does not contain '=' and starts with '-' is used for excluding.
@@ -270,6 +268,14 @@ pub fn load_sysctlconf(file_reader: impl BufRead) -> BTreeMap<String, String> {
                 // Never comes here if `check_format` passed.
                 panic!("Check format before loading file.");
             }
+        }
+    }
+
+    let mut ret = BTreeMap::new();
+    for (key, value) in candidates {
+        // sysctl applies exclusions regardless of their position in the file.
+        if !is_excluded(&key, &excludes) {
+            ret.insert(key, value);
         }
     }
     ret
@@ -1325,5 +1331,27 @@ net.ipv4.conf.eth0.rp_filter = 1
         assert!(is_excluded("kernel.sysrq", &excludes));
         assert!(is_excluded("net.ipv4.conf.docker0.rp_filter", &excludes));
         assert!(!is_excluded("vm.swappiness", &excludes));
+    }
+
+    /// # Test case
+    ///
+    /// Exclusion lines placed after the setting lines they exclude.
+    ///
+    /// ## Expected result
+    ///
+    /// The keys are excluded regardless of the order, like sysctl.
+    #[test]
+    fn load_sysctlconf_excludes_regardless_of_order() {
+        let input = "\
+kernel.foo = 1
+net.ipv4.conf.docker0.rp_filter = 2
+kernel.bar = 3
+-kernel.foo
+-net.ipv4.conf.docker*.rp_filter
+";
+        assert_eq!(
+            load_sysctlconf(input.as_bytes()),
+            map(&[("kernel.bar", "3")])
+        );
     }
 }
