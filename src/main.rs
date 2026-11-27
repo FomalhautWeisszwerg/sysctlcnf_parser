@@ -82,7 +82,7 @@ use std::process::ExitCode;
 
 use sysctlconf_parser::{
     check_format,
-    load_sysctlconf //
+    load_sysctlconf, //
 };
 
 /// Commit hash embedded by the build script.
