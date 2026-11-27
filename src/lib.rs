@@ -26,6 +26,8 @@
 //!
 //! - glob パターンの範囲指定記法において `[9-1]` のように大 - 小の順で書かれた行が存在しても [`check_format`] はエラーを返さない
 //! - 除外ルールは実質的に必ず glob パターンとして記述子なければならないが、glob パターンを含まない場合でも除外ルールとして扱ってしまう
+//! - [`TypeValidator::validate`]
+//!   - キーを完全一致検索してしまっているため glob パターンだった場合に正しく動作しない
 #![forbid(missing_docs)]
 #![forbid(rustdoc::missing_crate_level_docs)]
 #![forbid(rustdoc::missing_doc_code_examples)]
