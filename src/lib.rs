@@ -97,6 +97,102 @@ impl std::fmt::Display for LineError {
     }
 }
 
+/// Validator build from user defined schema
+pub struct TypeValidator {
+    constraints: BTreeMap<String, String>,
+}
+
+impl TypeValidator {
+    /// Read a user define schema file and return a TypeValidator instance.
+    ///
+    /// ## Args
+    ///
+    /// - `file_path`
+    ///   - a file path to the user define schema file
+    ///
+    /// ## Examples
+    ///
+    /// ```no_run
+    /// use sysctlconf_parser::TypeValidator;
+    ///
+    /// let validator = TypeValidator::new("path/to/example.schema");
+    /// ```
+    pub fn new(file_path: &str) -> Self {
+        let fileobj = match std::fs::File::open(file_path) {
+            Ok(f) => f,
+            Err(_) => panic!("can not open file"),
+        };
+        let reader = std::io::BufReader::new(fileobj);
+
+        Self::load_schema(reader)
+    }
+
+    /// Check whether or not keys in .conf file are defined in use defined schema,
+    /// and whether or not the value type of the key matches the user defined.
+    ///
+    /// For exclusion rule which case `value` is `None`, checking value type is
+    /// omitted; only the existence of the `key` is verified.
+    ///
+    /// ## Args
+    ///
+    /// - `key`
+    ///   - lvalue from .conf file
+    /// - `value`
+    ///   - rvalue from .conf file
+    ///
+    /// ## Returns
+    ///
+    /// - `true`
+    ///   - the `key` is defined in the user defined schema and the value type is match definition.
+    /// - `false`
+    ///   - the `key` is not defined in the user defined schema
+    ///   - the value type does not match the definition
+    pub fn validate(&self, key: &str, value: Option<&str>) -> bool {
+        match value {
+            None => self.constraints.contains_key(key),
+            Some(v) => {
+                match self.constraints.get(key) {
+                    Some(type_name) if type_name == "bool" => {
+                        // Rust ではすべて小文字で "bool" と書かれていないと型変換パースに失敗する。
+                        // "Bool" のような表記を許容するかどうか要検討.
+                        v.parse::<bool>().is_ok()
+                    }
+                    Some(type_name) if type_name == "integer" => {
+                        // 整数型の設定値の中で最大になりうるものはメモリ空間だと考えられる。
+                        // Linux カーネルの最大仮想アドレス空間は 128 PiB だが、CPU が扱える仮想アドレス空間は
+                        // 2 ^ 48 が上限なので i64 型ですべての設定値を管理可能と推測。
+                        // (https://www.intel.co.jp/content/www/jp/ja/support/articles/000029063/processors/intel-xeon-processors.html)
+                        v.parse::<i64>().is_ok()
+                    }
+                    Some(type_name) if type_name == "ipv4addr" => {
+                        v.parse::<std::net::Ipv4Addr>().is_ok()
+                    }
+                    Some(type_name) if type_name == "ipv6addr" => {
+                        v.parse::<std::net::Ipv6Addr>().is_ok()
+                    }
+                    Some(type_name) if type_name == "string" => {
+                        // 使用不可能文字はこの関数より前に実行している `check_format` の他の処理で除外されている想定。
+                        // 文字列の場合は新たに型変換パースをする必要はない。
+                        true
+                    }
+                    _ => {
+                        // the key is not defined in the user defined schema.
+                        false
+                    }
+                }
+            }
+        }
+    }
+
+    /// Read user define schema
+    fn load_schema(file_reader: impl BufRead) -> Self {
+        // XXX WIP XXX
+        TypeValidator {
+            constraints: BTreeMap::new(),
+        }
+    }
+}
+
 /// Check whether the format of the specified file is compatible with sysctl.conf.
 /// If valid, return `Ok`. Otherwise return `Err(message)` which the `message`
 /// contains the line number and the content of the first ill-formed line and
